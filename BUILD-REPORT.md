@@ -79,3 +79,49 @@ MAKEFUN_OUTPUT_DIR=<out> MAKEFUN_REFERENCE_DIR=$KIT/practice/reference \
 - `main.ts` — the solver (21,300 bytes; SHA-256 in the submission notes).
 - `README.md`, `LICENSE` (MIT, © giabach2803), `BUILD-REPORT.md` — total repository size is
   far below the 1 MiB cap.
+
+## Round 2 — shorter solutions (2026-12-07)
+
+**Change kept.** The search now runs in **three whole-cube rotation frames**: the cube is
+conjugated by a rotation cubie (R·c·R⁻¹, the rotation derived from the facelet tables), solved
+with the unchanged two-phase search, and each solution move's face is renamed back by the same
+rotation (turn power unchanged). The three frames (identity, a quarter turn about the R–L axis,
+a quarter turn about the F–B axis) put the two-phase subgroup on the U/D, F/B and R/L axes in
+turn; every frame is solved directly and through its inverse, so each cube gets six passes.
+The per-pass node budget went from 4,000,000 to **3,500,000** (budgets are still fixed node
+counts only — determinism preserved, verified below).
+
+**Tried and rejected** (measured on the practice set, then reverted): raising the single-frame
+budget to 8M/12M (702.992 at 8M, no further gain at 12M — the improvement sweep saturates);
+tight-target sweeps at total length 18/19 before the main sweep (no change); descending or
+interleaved phase-1 depth order in the sweep (far worse, 608.309 — the productive region is
+low phase-1 depth, ascending); chunked sweeps with reversed move order (no change); a seeded
+deep-dive second level for cubes still at 20+ moves, including three extra frames (no gain —
+the remaining 20s are this algorithm family's plateau on those cubes); carrying the cubie state
+incrementally through phase 1 instead of replaying the path at G1 states (2.5× *slower* — the
+replay was never the bottleneck). An earlier idea, recoloring the facelet string to change the
+axis, was abandoned after testing showed the renamed states are mirror-coset states whose
+solutions do not transfer; conjugation is the correct form of the same idea.
+
+**Practice-set results (kit scorer, this machine, Node v24.22.1):**
+
+| instance | par | v1 moves | v2 moves | v2 score |
+|----------|-----|----------|----------|----------|
+| i001 | 16 | 19 | 19 | 767.313 |
+| i002 | 14 | 20 | 20 | 592.000 |
+| i003 | 15 | 20 | **19** | 698.615 |
+| i004 | 14 | 20 | **19** | 634.349 |
+| i005 | 16 | 19 | 19 | 767.313 |
+| i006 | 14 | 20 | **19** | 634.349 |
+| i007 | 16 | 20 | 20 | 712.000 |
+| i008 | 15 | 19 | 19 | 698.615 |
+| i009 | 15 | 20 | 20 | 650.000 |
+| i010 | 15 | 16 | 16 | 903.125 |
+| **total** | | **avg 19.3** | **avg 19.0** | **705.768** |
+
+Total: **692.437 → 705.768 (+13.331, +1.9%)**, all 10 instances solved and validated by the
+kit scorer (`passed: 1, answered: 10`). Runtime for the full 10-cube run including table
+generation: **15.9–17.2 s wall** over two measured runs (limit 60 s), peak RSS **153.9 MiB**
+(limit 512 MB). Determinism: two consecutive full runs produced byte-identical outputs
+(`diff -r` clean). `main.ts` is now 24,234 bytes, SHA-256
+`5af694ab3fa0617afc15abeb071c68aabda5b6866cb7bd6103380668694d427e`.

@@ -1,7 +1,10 @@
 // Rubik's Cube solver: Kociemba's two-phase algorithm with an iterative
 // deepening search over the total solution length, run on the cube and on
-// its inverse; the shorter result wins. All search limits are node counts,
-// never the clock, so two runs on the same input write the same bytes.
+// its inverse; the shorter result wins. The same search also runs in three
+// whole-cube rotation frames, which put the two-phase subgroup on each of
+// the cube's three axes in turn, and the best solution over all frames
+// wins. All search limits are node counts, never the clock, so two runs
+// on the same input write the same bytes.
 //
 // A set holds 10 instances (i001..i010); each input dir has cube.txt with a
 // 54-letter facelet string (faces U, R, F, D, L, B, nine facelets each), and
@@ -489,12 +492,79 @@ function solveBest(cube: Cubie, budgetEach: number): number[] {
   return invMoves.length < direct.length ? invMoves : direct;
 }
 
+// ---------------------------------------------------------------------------
+// Whole-cube rotation frames. Conjugating the cube by a rotation R moves
+// the two-phase subgroup onto another physical axis: solve R*c*R^-1 with
+// the standard solver, then rename each solution move's face by the same
+// rotation (turn power unchanged) to get a solution of c. The rotation
+// cubies are derived from the facelet tables: the rotation carries the
+// face f of every cubie position to the face PHI[f].
+// ---------------------------------------------------------------------------
+
+const FACE_OF = (idx: number): string => FACES[(idx / 9) | 0];
+
+function rotationCubie(phi: Record<string, string>): Cubie {
+  const R = identityCubie();
+  for (let i = 0; i < 8; i++) {
+    const srcFaces = CORNER_FACELET[i].map(FACE_OF);
+    const img = srcFaces.map(f => phi[f]);
+    let j = 0;
+    for (let t = 0; t < 8; t++) {
+      const tf = CORNER_FACELET[t].map(FACE_OF);
+      if (img.every(f => tf.includes(f))) { j = t; break; }
+    }
+    R.cp[j] = i;
+    R.co[j] = CORNER_FACELET[j].findIndex(idx => FACE_OF(idx) === phi[srcFaces[0]]);
+  }
+  for (let i = 0; i < 12; i++) {
+    const srcFaces = EDGE_FACELET[i].map(FACE_OF);
+    const img = srcFaces.map(f => phi[f]);
+    let j = 0;
+    for (let t = 0; t < 12; t++) {
+      const tf = EDGE_FACELET[t].map(FACE_OF);
+      if (img.every(f => tf.includes(f))) { j = t; break; }
+    }
+    R.ep[j] = i;
+    R.eo[j] = FACE_OF(EDGE_FACELET[j][0]) === phi[srcFaces[0]] ? 0 : 1;
+  }
+  return R;
+}
+
+interface Frame { R: Cubie; Rinv: Cubie; faceMap: number[] }
+
+function makeFrame(phi: Record<string, string>): Frame {
+  const R = rotationCubie(phi);
+  const faceMap = [0, 1, 2, 3, 4, 5].map(i => FACES.indexOf(phi[FACES[i]]));
+  return { R, Rinv: invertCube(R), faceMap };
+}
+
+// The identity frame and one quarter turn about each horizontal axis:
+// together the three frames put the subgroup on the U/D, F/B and R/L axes.
+const FRAMES: Frame[] = [
+  makeFrame({ U: 'U', R: 'R', F: 'F', D: 'D', L: 'L', B: 'B' }),
+  makeFrame({ U: 'F', F: 'D', D: 'B', B: 'U', R: 'R', L: 'L' }),
+  makeFrame({ U: 'R', R: 'D', D: 'L', L: 'U', F: 'F', B: 'B' }),
+];
+
+/** Solve a cube in every rotation frame; keep the shortest answer. */
+function solveAll(cube: Cubie, budgetEach: number): number[] {
+  let best: number[] | null = null;
+  for (const fr of FRAMES) {
+    const rc = multiply(fr.R, multiply(cube, fr.Rinv));
+    const sol = solveBest(rc, budgetEach);
+    const back = sol.map(m => fr.faceMap[(m / 3) | 0] * 3 + (m % 3));
+    if (best === null || back.length < best.length) best = back;
+  }
+  return best ?? [];
+}
+
 const MOVE_NAME = (m: number): string => FACES[(m / 3) | 0] + ['', '2', "'"][m % 3];
 
 // Per-pass search budget in nodes (fixed counts, never the clock, so runs
-// are deterministic). Phase A may use at most PHASE_A_NODES of a pass before
-// the improvement sweep gets the rest.
-const NODE_BUDGET = 4000000;
+// are deterministic). A pass is one solveCube call; each cube gets six of
+// them (three rotation frames, direct and inverse). Phase A may use at
+// most PHASE_A_NODES of a pass before the improvement sweep gets the rest.
+const NODE_BUDGET = 3500000;
 const PHASE_A_NODES = 1200000;
 
 function main(): void {
@@ -504,7 +574,7 @@ function main(): void {
   const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
   for (const id of readdirSync(I).sort()) {
     const cube = fromFacelets(readFileSync(join(I, id, 'cube.txt'), 'utf8').trim());
-    const moves = solveBest(cube, NODE_BUDGET);
+    const moves = solveAll(cube, NODE_BUDGET);
     mkdirSync(join(O, id), { recursive: true });
     writeFileSync(join(O, id, 'solution.txt'), moves.map(MOVE_NAME).join(' ') + '\n');
   }
